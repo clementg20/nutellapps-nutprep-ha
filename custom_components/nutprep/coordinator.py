@@ -125,6 +125,8 @@ class NutPrepCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         phase = "active" if state.get("phase") == "loading" and state.get("protectedFrom") and now >= state["protectedFrom"] else state.get("phase")
         if self._phase == "loading" and phase == "active":
             self._fire("protection_started", {"at": state.get("protectedFrom")})
+            # Le capteur « Protection » passe à « active » tout de suite, sans attendre la prochaine lecture (5 min).
+            self.async_update_listeners()
         self._phase = phase
         options = self.config_entry.options
         lead = int(options.get(CONF_LEAD, DEFAULT_LEAD))
@@ -133,8 +135,8 @@ class NutPrepCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if slot["at"] <= now < slot["at"] + STALE_MS and slot["key"] not in self._fired:
                 self._fired.add(slot["key"])
                 self._fire(slot["kind"], {"at": slot["at"], "next": state.get("next")})
-        if len(self._fired) > 200:
-            self._fired = set(list(self._fired)[-50:])
+        # Oubli des rappels passés (clé terminée par l'heure du rappel) : un rappel encore dans sa fenêtre n'est jamais repris.
+        self._fired = {k for k in self._fired if int(k.rsplit(":", 1)[1]) + STALE_MS > now}
 
     def _fire(self, kind: str, data: dict[str, Any]) -> None:
         nxt = data.get("next") or (self.data or {}).get("next")

@@ -57,5 +57,5 @@ actions:
 ## Confidentialité
 
 L'intégration n'ouvre aucune entrée dans Home Assistant et n'appelle que `https://nutprep.cgrand.fr/ha/v1`
-avec une clé propre à ce Home Assistant (révocable dans les réglages du site). Les dépistages ne sont jamais transmis.
+avec une clé propre à ce Home Assistant (révocable dans les réglages du site). Elle donne accès à tout votre suivi, dépistages compris.
 Supprimer l'intégration révoque la clé.

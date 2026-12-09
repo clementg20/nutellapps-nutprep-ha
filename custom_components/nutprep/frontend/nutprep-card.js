@@ -18,7 +18,7 @@ const store = {
 };
 const DURATIONS = [15, 30, 60, 90, 120];
 const QUICK = [0, -15, -30, -60, -120];
-const ROW = 36; // hauteur d'une ligne des roues (px), comme dans la feuille
+const ROW = 40; // hauteur d'une ligne des roues (px), comme dans la feuille ; 5 lignes visibles
 
 const PHASES = {
   active: ['var(--success-color, #43a047)', 'mdi:shield-check', 'Protection active'],
@@ -33,6 +33,7 @@ const ITEMS = {
   END: () => ['mdi:shield-outline', 'Fin de la protection'],
   STOP: () => ['mdi:stop-circle-outline', 'Arrêt des prises'],
   INTERCOURSE: (e) => ['mdi:heart', 'Rapport', [...(e.partners ?? []), ...(e.extra ? [`+${e.extra}`] : [])].join(', ')],
+  STI_CHECK: (e) => { const r = Object.values(e.sti ?? {}); return ['mdi:test-tube', 'Dépistage', r.includes('positive') ? 'Positif' : r.includes('pending') ? 'En attente' : 'Négatif']; },
 };
 const STATUS = { protected: 'mdi:shield-check', pending: 'mdi:clock-outline', unprotected: 'mdi:shield-off-outline' };
 
@@ -50,6 +51,8 @@ class NutPrepCard extends HTMLElement {
       this._card.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.act === 'toggle') { e.preventDefault(); this.toggle(); } });
       this._dialog.addEventListener('click', (e) => this.onDialogClick(e));
       this._dialog.addEventListener('submit', (e) => this.onSubmit(e));
+      // Entrée dans le champ « Partenaire » : ajoute le nom au lieu d'envoyer le rapport.
+      this._dialog.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.name === 'name') { e.preventDefault(); this.addPartner(); } });
       this._dialog.addEventListener('close', () => { this._form = null; });
     }
   }
@@ -69,7 +72,9 @@ class NutPrepCard extends HTMLElement {
     this.render();
   }
 
-  disconnectedCallback() { if (this._dialog?.open) this._dialog.close(); }
+  // La ligne d'état dépend de l'heure (« Prise à faire », « En retard ») : redessinée chaque minute.
+  connectedCallback() { this._tick ??= setInterval(() => { if (this._state) this.render(); }, 60e3); }
+  disconnectedCallback() { clearInterval(this._tick); this._tick = null; if (this._dialog?.open) this._dialog.close(); }
 
   // ───── Carte ─────
 
@@ -92,6 +97,7 @@ class NutPrepCard extends HTMLElement {
     } else if (st.state === 'loading' && a.protected_from) line = `Protection à ${hm(ms(a.protected_from))}`;
     else line = 'Commencer : 2 comprimés';
     const late = from && now > ms(a.next_planned);
+    this._line = line;
     const pending = a.nutprep_pending ?? [];
     this._card.innerHTML = `
       <div class="head">
@@ -99,12 +105,13 @@ class NutPrepCard extends HTMLElement {
           <div class="badge" style="--c:${color}"><ha-icon icon="${icon}"></ha-icon></div>
           <div class="txt"><div class="primary">${title}${pending.length ? `<span class="count" title="Rapports en attente de prises"><ha-icon icon="mdi:heart"></ha-icon>${pending.length}</span>` : ''}</div>
             <div class="secondary${late ? ' late' : ''}">${esc(line)}</div></div>
+          <ha-icon class="chev" icon="${this._open ? 'mdi:chevron-up' : 'mdi:chevron-down'}"></ha-icon>
         </div>
         <button class="icon" data-act="report" title="Rapport" aria-label="Rapport"><ha-icon icon="mdi:heart-plus"></ha-icon></button>
-        <button class="icon accent" data-act="pill" title="${this.count === 2 ? '2 comprimés' : 'Prise'}" aria-label="${this.count === 2 ? '2 comprimés' : 'Prise'}"><ha-icon icon="${this.count === 2 ? 'mdi:pill-multiple' : 'mdi:pill'}"></ha-icon></button>
+        <button class="take" data-act="pill" title="${this.count === 2 ? '2 comprimés' : 'Prise'}"><ha-icon icon="${this.count === 2 ? 'mdi:pill-multiple' : 'mdi:pill'}"></ha-icon><span>${this.count === 2 ? '2 cp' : 'Prise'}</span></button>
       </div>
       ${this._open ? `<div class="body">
-        ${pending.map((p) => `<div class="pending"><ha-icon icon="mdi:heart"></ha-icon>Rapport ${esc(dayWord(p.at))} ${hm(p.at)} · encore ${p.remaining} prise${p.remaining > 1 ? 's' : ''}</div>`).join('')}
+        ${pending.map((p) => `<div class="pending"><ha-icon icon="mdi:heart"></ha-icon>Rapport ${esc(dayWord(p.at))} ${hm(p.at)} · encore ${esc(p.remaining)} prise${p.remaining > 1 ? 's' : ''}</div>`).join('')}
         <div class="bar">
           <a class="more" href="${esc(a.site)}/?from=ha" target="_blank" rel="noopener" title="Voir plus" aria-label="Voir plus"><ha-icon icon="mdi:open-in-new"></ha-icon></a>
         </div>
@@ -145,16 +152,21 @@ class NutPrepCard extends HTMLElement {
     const all = this._state?.attributes?.nutprep_partners ?? [];
     const pill = kind === 'pill';
     const two = pill && this.count === 2;
+    const icon = pill ? (two ? 'mdi:pill-multiple' : 'mdi:pill') : 'mdi:heart-plus';
+    const title = pill ? (two ? '2 comprimés' : 'Prise') : 'Rapport';
+    this._dialog.className = pill ? 'pill' : 'report';
     this._dialog.innerHTML = `<form>
-      <div class="dhead"><ha-icon icon="${pill ? (two ? 'mdi:pill-multiple' : 'mdi:pill') : 'mdi:heart-plus'}"></ha-icon><span>${pill ? (two ? '2 comprimés' : 'Prise') : 'Rapport'}</span>
+      <div class="dhead"><span class="dbadge"><ha-icon icon="${icon}"></ha-icon></span>
+        <div class="dtitle"><div>${title}</div>${pill ? `<small>${esc(this._line ?? '')}</small>` : ''}</div>
         <button type="button" class="icon" data-act="close" title="Fermer" aria-label="Fermer"><ha-icon icon="mdi:close"></ha-icon></button></div>
       ${this.pickerHtml()}
       ${pill ? '' : `<div class="chips" title="Durée"><ha-icon class="lead" icon="mdi:timer-outline"></ha-icon>${DURATIONS.map((m) => `<button type="button" class="chip${m === 30 ? ' on' : ''}" data-dur="${m}">${duration(m)}</button>`).join('')}</div>
         <div class="chips" data-partners>${all.slice(0, 12).map((p) => `<button type="button" class="chip" data-partner="${esc(p)}">${esc(p)}</button>`).join('')}</div>
-        <div class="row"><input name="name" list="np-partners" placeholder="Partenaire" autocomplete="off">
+        <div class="row"><input name="name" list="np-partners" placeholder="Partenaire" autocomplete="off" enterkeyhint="done">
           <datalist id="np-partners">${all.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
           <button type="button" class="icon" data-act="add-partner" title="Ajouter" aria-label="Ajouter"><ha-icon icon="mdi:account-plus"></ha-icon></button></div>`}
-      <button type="submit" class="btn main grow"><ha-icon icon="mdi:check"></ha-icon><span data-at>${hm(this._form.at)}</span></button>
+      <div class="err" role="alert" hidden></div>
+      <button type="submit" class="confirm"><ha-icon icon="mdi:check-bold"></ha-icon><span>${pill ? (two ? '2 comprimés pris' : 'Prise faite') : 'Valider'}</span><span class="at" data-at>${hm(this._form.at)}</span></button>
     </form>`;
     this._dialog.showModal();
     this.syncPicker(false);
@@ -188,19 +200,31 @@ class NutPrepCard extends HTMLElement {
       if (Math.round(w.scrollTop / ROW) !== v) w.scrollTo({ top: v * ROW, behavior: smooth ? 'smooth' : 'instant' });
       if (w._bound) continue;
       w._bound = true;
-      let timer;
+      let timer; let frame; let lit = -1;
+      const opts = [...w.querySelectorAll('.wopt')];
       // Fin du défilement (doigt, molette) : la ligne au centre devient la valeur.
-      w.addEventListener('scroll', () => {
+      const settle = () => {
         clearTimeout(timer);
-        timer = setTimeout(() => {
-          if (!this._form) return;
-          const cur = new Date(this._form.at);
+        if (!this._form) return;
+        const cur = new Date(this._form.at);
+        const n = Math.max(0, Math.min(opts.length - 1, Math.round(w.scrollTop / ROW)));
+        if (n === (w.dataset.unit === 'h' ? cur.getHours() : cur.getMinutes())) return;
+        if (w.dataset.unit === 'h') cur.setHours(n); else cur.setMinutes(n);
+        this.setAt(cur.getTime());
+      };
+      w.addEventListener('scroll', () => {
+        // Pendant le geste : seule la surbrillance suit (une fois par image), sans toucher au défilement.
+        if (!frame) frame = requestAnimationFrame(() => {
+          frame = 0;
           const n = Math.round(w.scrollTop / ROW);
-          if (n === (w.dataset.unit === 'h' ? cur.getHours() : cur.getMinutes())) return;
-          if (w.dataset.unit === 'h') cur.setHours(n); else cur.setMinutes(n);
-          this.setAt(cur.getTime());
-        }, 90);
+          if (n === lit) return;
+          lit = n;
+          opts.forEach((o, i) => o.classList.toggle('on', i === n));
+        });
+        clearTimeout(timer);
+        timer = setTimeout(settle, 150);
       }, { passive: true });
+      if ('onscrollend' in w) w.addEventListener('scrollend', settle);
     }
   }
 
@@ -236,7 +260,9 @@ class NutPrepCard extends HTMLElement {
     if (!f || this._busy) return;
     this._busy = true;
     const submit = this._dialog.querySelector('[type=submit]');
+    const err = this._dialog.querySelector('.err');
     submit.disabled = true;
+    err.hidden = true;
     try {
       if (f.kind === 'pill') await this._hass.callService('nutprep', 'prendre', { heure: localIso(f.at) });
       else {
@@ -244,9 +270,11 @@ class NutPrepCard extends HTMLElement {
         await this._hass.callService('nutprep', 'ajouter_rapport', { debut: localIso(f.at), duree: f.dur, partenaires: [...f.chosen] });
       }
       this._dialog.close();
-    } catch (err) {
+    } catch (x) {
+      // Erreur affichée dans la fenêtre, restée ouverte (la saisie n'est pas perdue).
       submit.disabled = false;
-      this._hass.callService('persistent_notification', 'create', { title: 'NutPrep', message: String(err.message ?? err) }).catch(() => null);
+      err.textContent = String(x?.message ?? x);
+      err.hidden = false;
     } finally { this._busy = false; }
   }
 }
@@ -259,7 +287,10 @@ const CSS = `
   .main { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; cursor: pointer; padding: 4px 0; outline: none; }
   button.icon { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--secondary-text-color); flex: none; }
   button.icon:hover { background: var(--secondary-background-color); }
-  button.icon.accent { color: var(--primary-color); }
+  .take { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px 0 12px; margin-left: 4px; border-radius: 20px;
+    background: var(--primary-color); color: var(--text-primary-color, #fff); font-size: 14px; font-weight: 500; }
+  .take ha-icon { --mdc-icon-size: 20px; }
+  .chev { --mdc-icon-size: 18px; color: var(--secondary-text-color); flex: none; opacity: .7; }
   .badge { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none;
     color: var(--c); background: color-mix(in srgb, var(--c) 20%, transparent); }
   .txt { min-width: 0; flex: 1; }
@@ -272,11 +303,6 @@ const CSS = `
   .pending { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--primary-color); margin-bottom: 6px; }
   .pending ha-icon { --mdc-icon-size: 14px; }
   .bar { display: flex; align-items: center; gap: 8px; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 16px;
-    background: var(--secondary-background-color); color: var(--primary-text-color); font-size: 13px; font-weight: 500; }
-  .btn ha-icon { --mdc-icon-size: 18px; }
-  .btn.main { background: var(--primary-color); color: var(--text-primary-color, #fff); }
-  .btn:disabled { opacity: .5; }
   .more { margin-left: auto; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: var(--secondary-text-color); }
   .more:hover { background: var(--secondary-background-color); }
   .more ha-icon { --mdc-icon-size: 16px; }
@@ -301,16 +327,29 @@ const CSS = `
   .s-protected { color: var(--success-color, #43a047); }
   .s-pending { color: var(--primary-color); }
   .s-unprotected { color: var(--error-color, #e53935); }
-  dialog { padding: 0; border: none; border-radius: var(--ha-dialog-border-radius, 24px); width: min(420px, calc(100vw - 16px));
-    max-height: min(88vh, 900px); background: var(--card-background-color, var(--ha-card-background, #1c1c1c));
-    color: var(--primary-text-color); box-shadow: 0 8px 32px rgba(0, 0, 0, .45); }
-  dialog::backdrop { background: rgba(0, 0, 0, .55); }
-  dialog form { display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 16px; }
-  .dhead { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 15px; }
-  .dhead > ha-icon { --mdc-icon-size: 20px; color: var(--primary-color); }
-  .dhead span { flex: 1; }
-  button.icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--secondary-text-color); flex: none; }
-  button.icon:hover { background: var(--secondary-background-color); }
+  /* Fenêtre toujours centrée (téléphone compris), au-dessus de tout (couche supérieure du navigateur) */
+  dialog { position: fixed; inset: 0; margin: auto; padding: 0; border: none; border-radius: var(--ha-dialog-border-radius, 24px);
+    width: min(420px, calc(100vw - 24px)); height: fit-content; max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain;
+    background: var(--card-background-color, var(--ha-card-background, #1c1c1c)); color: var(--primary-text-color); box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+  dialog::backdrop { background: rgba(0, 0, 0, .6); }
+  dialog form { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; }
+  .dhead { display: flex; align-items: center; gap: 12px; }
+  .dbadge { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 20%, transparent); }
+  .report .dbadge { color: #ff6b8a; background: color-mix(in srgb, #ff6b8a 20%, transparent); }
+  .dbadge ha-icon { --mdc-icon-size: 24px; }
+  .dtitle { flex: 1; min-width: 0; font-weight: 600; font-size: 18px; }
+  .dtitle small { display: block; font-weight: 400; font-size: 13px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .err { font-size: 13px; color: var(--error-color, #e53935); background: color-mix(in srgb, var(--error-color, #e53935) 12%, transparent); border-radius: 10px; padding: 8px 10px; }
+  .err[hidden] { display: none; }
+  /* Confirmation : gros bouton pleine largeur, heure retenue bien visible */
+  .confirm { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 52px; margin-top: 2px; border-radius: 26px;
+    background: var(--primary-color); color: var(--text-primary-color, #fff); font-size: 16px; font-weight: 600; touch-action: manipulation; }
+  .pill .confirm { height: 58px; border-radius: 29px; font-size: 17px; }
+  .confirm ha-icon { --mdc-icon-size: 22px; }
+  .confirm .at { font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 12px; background: rgba(255, 255, 255, .22); }
+  .confirm:active { transform: scale(.98); }
+  .confirm:disabled { opacity: .55; }
   .chips, .days, .quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .days { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .chips .lead { --mdc-icon-size: 16px; color: var(--secondary-text-color); }
@@ -321,22 +360,24 @@ const CSS = `
   .days .chip, .quick .chip { height: 30px; font-size: 13px; }
   .quick { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .quick .chip { padding: 0 4px; }
+  /* Fondu haut et bas posé au-dessus des roues (un masque sur l'élément qui défile saccade sur iPhone) */
+  .clock::after { content: ""; position: absolute; inset: 0; border-radius: 12px; pointer-events: none;
+    background: linear-gradient(var(--secondary-background-color), transparent 35%, transparent 65%, var(--secondary-background-color)); }
   .clock { position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 12px; background: var(--secondary-background-color); }
   .clock::before { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: ${ROW}px; transform: translateY(-50%); border-radius: 8px;
     background: color-mix(in srgb, var(--primary-color) 20%, transparent); pointer-events: none; }
-  .wheel { position: relative; width: 64px; height: ${ROW * 3}px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior: contain;
-    -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); }
+  .wheel { position: relative; width: 72px; height: ${ROW * 5}px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch; touch-action: pan-y; }
   .wheel::-webkit-scrollbar, .days::-webkit-scrollbar { display: none; }
-  .wpad, .wopt { height: ${ROW}px; line-height: ${ROW}px; text-align: center; }
+  .wpad { height: ${ROW * 2}px; }
+  .wopt { height: ${ROW}px; line-height: ${ROW}px; text-align: center; }
   .wopt { scroll-snap-align: center; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--secondary-text-color); cursor: pointer; user-select: none; }
   .wopt.on { color: var(--primary-text-color); }
+  .wopt { transition: color .1s; }
   .sep { position: relative; font-size: 26px; font-weight: 600; }
   .row { display: flex; gap: 8px; align-items: center; }
   .row input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--divider-color); border-radius: 10px;
     background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
-  .grow { height: 36px; border-radius: 18px; }
-  @media (max-width: 600px) { dialog { width: 100vw; max-width: 100vw; border-radius: 16px 16px 0 0; margin: auto auto 0; }
-    dialog form { padding-bottom: max(16px, env(safe-area-inset-bottom)); } }
 `;
 
 if (!customElements.get('nutprep-card')) {
