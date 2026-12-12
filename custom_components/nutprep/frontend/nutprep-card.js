@@ -86,17 +86,19 @@ class NutPrepCard extends HTMLElement {
     const st = this._state;
     if (!st) { this._card.innerHTML = `<div class="empty">Intégration NutPrep introuvable</div>`; return; }
     const a = st.attributes;
-    const [color, icon, title] = PHASES[st.state] ?? PHASES.none;
+    const lapsedTo = ms(a.lapsed_to);
+    const [color, icon, title] = lapsedTo ? [PHASES.missed[0], PHASES.missed[1], 'Délai de prise dépassé'] : PHASES[st.state] ?? PHASES.none;
     const now = Date.now();
     const from = ms(a.next_from); const to = ms(a.next_to);
     let line;
-    if (from) {
+    if (lapsedTo) line = `Prise oubliée (${dayWord(ms(a.lapsed_from))} ${hm(ms(a.lapsed_from))} – ${hm(lapsedTo)}) ou arrêt ?`;
+    else if (from) {
       if (now < from) line = `Prochaine prise ${dayWord(from)} ${hm(from)} – ${hm(to)}`;
       else if (now <= ms(a.next_planned)) line = `Prise à faire, avant ${hm(to)}`;
       else line = `En retard : avant ${hm(to)}`;
     } else if (st.state === 'loading' && a.protected_from) line = `Protection à ${hm(ms(a.protected_from))}`;
     else line = 'Commencer : 2 comprimés';
-    const late = from && now > ms(a.next_planned);
+    const late = lapsedTo || (from && now > ms(a.next_planned));
     this._line = line;
     const pending = a.nutprep_pending ?? [];
     this._card.innerHTML = `
@@ -108,7 +110,9 @@ class NutPrepCard extends HTMLElement {
           <ha-icon class="chev" icon="${this._open ? 'mdi:chevron-up' : 'mdi:chevron-down'}"></ha-icon>
         </div>
         <button class="icon" data-act="report" title="Rapport" aria-label="Rapport"><ha-icon icon="mdi:heart-plus"></ha-icon></button>
-        <button class="take" data-act="pill" title="${this.count === 2 ? '2 comprimés' : 'Prise'}"><ha-icon icon="${this.count === 2 ? 'mdi:pill-multiple' : 'mdi:pill'}"></ha-icon><span>${this.count === 2 ? '2 cp' : 'Prise'}</span></button>
+        ${lapsedTo ? `<button class="icon" data-act="stop" title="Confirmer l’arrêt" aria-label="Confirmer l’arrêt"><ha-icon icon="mdi:stop-circle-outline"></ha-icon></button>
+        <button class="take" data-act="late" title="Prise oubliée"><ha-icon icon="mdi:pill"></ha-icon><span>Oubliée</span></button>`
+        : `<button class="take" data-act="pill" title="${this.count === 2 ? '2 comprimés' : 'Prise'}"><ha-icon icon="${this.count === 2 ? 'mdi:pill-multiple' : 'mdi:pill'}"></ha-icon><span>${this.count === 2 ? '2 cp' : 'Prise'}</span></button>`}
       </div>
       ${this._open ? `<div class="body">
         ${pending.map((p) => `<div class="pending"><ha-icon icon="mdi:heart"></ha-icon>Rapport ${esc(dayWord(p.at))} ${hm(p.at)} · encore ${esc(p.remaining)} prise${p.remaining > 1 ? 's' : ''}</div>`).join('')}
@@ -148,12 +152,17 @@ class NutPrepCard extends HTMLElement {
   // ───── Fenêtres de saisie ─────
 
   openForm(kind) {
-    this._form = { kind, at: Math.floor(Date.now() / 60e3) * 60e3, dur: 30, chosen: new Set() };
+    const a = this._state?.attributes ?? {};
+    if (kind === 'stop') return this.openStop();
+    // Prise oubliée : heure prévue proposée, au plus tard la fin du délai ; 1 comprimé (la suite continue).
+    const late = kind === 'late' && ms(a.lapsed_to);
+    if (late) kind = 'pill';
+    this._form = { kind, at: Math.floor((late ? ms(a.lapsed_planned) : Date.now()) / 60e3) * 60e3, max: late || null, dur: 30, chosen: new Set() };
     const all = this._state?.attributes?.nutprep_partners ?? [];
     const pill = kind === 'pill';
-    const two = pill && this.count === 2;
+    const two = pill && !this._form.max && this.count === 2;
     const icon = pill ? (two ? 'mdi:pill-multiple' : 'mdi:pill') : 'mdi:heart-plus';
-    const title = pill ? (two ? '2 comprimés' : 'Prise') : 'Rapport';
+    const title = pill ? (two ? '2 comprimés' : this._form.max ? 'Prise oubliée' : 'Prise') : 'Rapport';
     this._dialog.className = pill ? 'pill' : 'report';
     this._dialog.innerHTML = `<form>
       <div class="dhead"><span class="dbadge"><ha-icon icon="${icon}"></ha-icon></span>
@@ -184,8 +193,22 @@ class NutPrepCard extends HTMLElement {
     </div>`;
   }
 
+  // Arrêt après un délai dépassé : confirmé dans la fenêtre, puis reprise à 2 comprimés.
+  openStop() {
+    this._form = { kind: 'stop' };
+    this._dialog.className = 'pill';
+    this._dialog.innerHTML = `<form>
+      <div class="dhead"><span class="dbadge"><ha-icon icon="mdi:stop-circle-outline"></ha-icon></span>
+        <div class="dtitle"><div>Protection interrompue ?</div><small>Pour reprendre : 2 comprimés</small></div>
+        <button type="button" class="icon" data-act="close" title="Fermer" aria-label="Fermer"><ha-icon icon="mdi:close"></ha-icon></button></div>
+      <div class="err" role="alert" hidden></div>
+      <button type="submit" class="confirm"><ha-icon icon="mdi:check-bold"></ha-icon><span>Confirmer l’arrêt</span></button>
+    </form>`;
+    this._dialog.showModal();
+  }
+
   setAt(t, smooth = true) {
-    this._form.at = Math.min(Math.floor(t / 60e3) * 60e3, Date.now() + 5 * 60e3);
+    this._form.at = Math.min(Math.floor(t / 60e3) * 60e3, this._form.max ?? Date.now() + 5 * 60e3);
     this.syncPicker(smooth);
   }
 
@@ -264,7 +287,8 @@ class NutPrepCard extends HTMLElement {
     submit.disabled = true;
     err.hidden = true;
     try {
-      if (f.kind === 'pill') await this._hass.callService('nutprep', 'prendre', { heure: localIso(f.at) });
+      if (f.kind === 'stop') await this._hass.callService('nutprep', 'arreter', {});
+      else if (f.kind === 'pill') await this._hass.callService('nutprep', 'prendre', { heure: localIso(f.at) });
       else {
         if (this._dialog.querySelector('input[name=name]').value.trim()) this.addPartner();
         await this._hass.callService('nutprep', 'ajouter_rapport', { debut: localIso(f.at), duree: f.dur, partenaires: [...f.chosen] });
@@ -288,7 +312,8 @@ const CSS = `
   button.icon { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--secondary-text-color); flex: none; }
   button.icon:hover { background: var(--secondary-background-color); }
   .take { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px 0 12px; margin-left: 4px; border-radius: 20px;
-    background: var(--primary-color); color: var(--text-primary-color, #fff); font-size: 14px; font-weight: 500; }
+    background: color-mix(in srgb, var(--primary-text-color) 9%, transparent); color: var(--primary-text-color); font-size: 14px; font-weight: 500; }
+  .take:hover { background: color-mix(in srgb, var(--primary-text-color) 14%, transparent); }
   .take ha-icon { --mdc-icon-size: 20px; }
   .chev { --mdc-icon-size: 18px; color: var(--secondary-text-color); flex: none; opacity: .7; }
   .badge { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none;
@@ -344,17 +369,17 @@ const CSS = `
   .err[hidden] { display: none; }
   /* Confirmation : gros bouton pleine largeur, heure retenue bien visible */
   .confirm { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 52px; margin-top: 2px; border-radius: 26px;
-    background: var(--primary-color); color: var(--text-primary-color, #fff); font-size: 16px; font-weight: 600; touch-action: manipulation; }
+    background: color-mix(in srgb, var(--primary-text-color) 12%, transparent); color: var(--primary-text-color); font-size: 16px; font-weight: 600; touch-action: manipulation; }
   .pill .confirm { height: 58px; border-radius: 29px; font-size: 17px; }
   .confirm ha-icon { --mdc-icon-size: 22px; }
-  .confirm .at { font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 12px; background: rgba(255, 255, 255, .22); }
+  .confirm .at { font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
   .confirm:active { transform: scale(.98); }
   .confirm:disabled { opacity: .55; }
   .chips, .days, .quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .days { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .chips .lead { --mdc-icon-size: 16px; color: var(--secondary-text-color); }
   .chip { flex: none; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--divider-color); font-size: 12px; white-space: nowrap; color: var(--secondary-text-color); }
-  .chip.on { border-color: var(--primary-color); background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .chip.on { border-color: transparent; background: color-mix(in srgb, var(--primary-text-color) 14%, transparent); color: var(--primary-text-color); }
   /* Sélecteur, de haut en bas sur toute la largeur : jours, heure centrée, raccourcis en parts égales */
   .picker { display: flex; flex-direction: column; gap: 8px; }
   .days .chip, .quick .chip { height: 30px; font-size: 13px; }

@@ -58,7 +58,7 @@ def message(kind: str, data: dict[str, Any]) -> tuple[str, str] | None:
     if kind == "pill_late":
         return "⏰ PrEP pas encore prise", f"Il reste jusqu'à {hm(nxt['to'])} pour rester protégé·e."
     if kind == "pill_missed":
-        return "⚠️ Prise de PrEP manquée", "La protection est interrompue : reprendre avec 2 comprimés."
+        return "⚠️ Prise de PrEP manquée", "Prise oubliée de noter, ou arrêt à confirmer."
     return None
 
 

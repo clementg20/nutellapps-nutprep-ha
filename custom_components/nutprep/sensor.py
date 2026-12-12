@@ -47,6 +47,7 @@ class ProtectionSensor(NutPrepEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         s = self.state_data
         nxt = s.get("next") or {}
+        lapsed = s.get("lapsed") or {}
         return {
             "protected_from": ts(s.get("protectedFrom")),
             "pending_from": ts(s.get("pendingFrom")),
@@ -55,6 +56,10 @@ class ProtectionSensor(NutPrepEntity, SensorEntity):
             "next_planned": ts(nxt.get("planned")),
             "next_to": ts(nxt.get("to")),
             "missed_at": ts(s.get("missedAt")),
+            # Délai dépassé sans arrêt : prise oubliée de noter (fenêtre passée) ou arrêt à confirmer.
+            "lapsed_from": ts(lapsed.get("from")),
+            "lapsed_planned": ts(lapsed.get("planned")),
+            "lapsed_to": ts(lapsed.get("to")),
             "nutprep_pending": s.get("pending", []),
             "nutprep_timeline": s.get("timeline", []),
             "nutprep_partners": [p["name"] for p in s.get("partners", [])],
