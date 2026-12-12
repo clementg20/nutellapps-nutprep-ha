@@ -1,4 +1,6 @@
-"""Bouton « Prise » : note la prise de maintenant (2 comprimés si la suite est à recommencer)."""
+"""Bouton « Prise » : note la prise de maintenant (2 comprimés si la suite est à recommencer).
+
+Délai dépassé sans réponse : refusé (prise oubliée ou arrêt à trancher sur la carte ou le site)."""
 
 from __future__ import annotations
 
@@ -19,6 +21,8 @@ class NutPrepTakeButton(NutPrepEntity, ButtonEntity):
     _attr_icon = "mdi:pill"
 
     async def async_press(self) -> None:
+        if self.state_data.get("lapsed"):
+            raise HomeAssistantError("Délai de prise dépassé : noter la prise oubliée ou confirmer l'arrêt (carte NutPrep)")
         try:
             r = await self.coordinator.api.take()
         except NutPrepError as err:
