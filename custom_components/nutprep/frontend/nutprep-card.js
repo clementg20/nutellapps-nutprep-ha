@@ -1,6 +1,6 @@
 // Carte Lovelace « custom:nutprep-card » : état de la PrEP ; un appui sur l'en-tête ouvre (ou ferme) le volet
 // avec la prise, l'ajout d'un rapport, le lien vers le site et la frise. Prise et rapport se saisissent dans une fenêtre.
-// Présentation commune aux cartes maison (charte des cartes Home Assistant, docs/CHARTE-GRAPHIQUE.md § 8, modèle Nutness).
+// Présentation commune aux cartes maison (charte des cartes Home Assistant, docs/CHARTE-GRAPHIQUE.md § 8, modèle NutNess).
 // Sans dépendance : lit les attributs du capteur « Protection » de l'intégration NutPrep. Toute donnée reçue est échappée.
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ms = (v) => (v ? new Date(v).getTime() : null);
@@ -87,11 +87,14 @@ class NutPrepCard extends HTMLElement {
     if (!st) { this._card.innerHTML = `<div class="empty">Intégration NutPrep introuvable</div>`; return; }
     const a = st.attributes;
     const lapsedTo = ms(a.lapsed_to);
-    const [color, icon, title] = lapsedTo ? [PHASES.missed[0], PHASES.missed[1], 'Délai de prise dépassé'] : PHASES[st.state] ?? PHASES.none;
+    const lapsedUntil = ms(a.lapsed_until); // prise en retard : 1 comprimé jusque-là
     const now = Date.now();
+    const open = lapsedTo && lapsedUntil >= now;
+    const [color, icon, title] = open ? [PHASES.loading[0], PHASES.loading[1], 'Prise en retard'] : lapsedTo ? [PHASES.missed[0], PHASES.missed[1], 'Délai de prise dépassé'] : PHASES[st.state] ?? PHASES.none;
     const from = ms(a.next_from); const to = ms(a.next_to);
     let line;
-    if (lapsedTo) line = `Prise oubliée (${dayWord(ms(a.lapsed_from))} ${hm(ms(a.lapsed_from))} – ${hm(lapsedTo)}) ou arrêt ?`;
+    if (open) line = `Avant ${dayWord(lapsedUntil) === 'aujourd’hui' ? '' : `${dayWord(lapsedUntil)} `}${hm(lapsedUntil)}`;
+    else if (lapsedTo) line = `Prise oubliée (${dayWord(ms(a.lapsed_from))} ${hm(ms(a.lapsed_from))} – ${hm(lapsedTo)}) ou arrêt ?`;
     else if (from) {
       if (now < from) line = `Prochaine prise ${dayWord(from)} ${hm(from)} – ${hm(to)}`;
       else if (now <= ms(a.next_planned)) line = `Prise à faire, avant ${hm(to)}`;
@@ -111,7 +114,7 @@ class NutPrepCard extends HTMLElement {
         </div>
         <button class="icon" data-act="report" title="Rapport" aria-label="Rapport"><ha-icon icon="mdi:heart-plus"></ha-icon></button>
         ${lapsedTo ? `<button class="icon" data-act="stop" title="Confirmer l’arrêt" aria-label="Confirmer l’arrêt"><ha-icon icon="mdi:stop-circle-outline"></ha-icon></button>
-        <button class="take" data-act="late" title="Prise oubliée"><ha-icon icon="mdi:pill"></ha-icon><span>Oubliée</span></button>`
+        <button class="take" data-act="late" title="${open ? 'Prise en retard' : 'Prise oubliée'}"><ha-icon icon="mdi:pill"></ha-icon><span>${open ? 'Prise' : 'Oubliée'}</span></button>`
         : `<button class="take" data-act="pill" title="${this.count === 2 ? '2 comprimés' : 'Prise'}"><ha-icon icon="${this.count === 2 ? 'mdi:pill-multiple' : 'mdi:pill'}"></ha-icon><span>${this.count === 2 ? '2 cp' : 'Prise'}</span></button>`}
       </div>
       ${this._open ? `<div class="body">
@@ -154,15 +157,18 @@ class NutPrepCard extends HTMLElement {
   openForm(kind) {
     const a = this._state?.attributes ?? {};
     if (kind === 'stop') return this.openStop();
-    // Prise oubliée : heure prévue proposée, au plus tard la fin du délai ; 1 comprimé (la suite continue).
-    const late = kind === 'late' && ms(a.lapsed_to);
+    // Prise en retard : maintenant proposé ; plus tard, prise oubliée : heure prévue proposée, au plus tard la fin du retard
+    // accepté. 1 comprimé dans les deux cas (la suite continue).
+    const until = ms(a.lapsed_until) || ms(a.lapsed_to);
+    const late = kind === 'late' && until;
+    const open = late && until >= Date.now();
     if (late) kind = 'pill';
-    this._form = { kind, at: Math.floor((late ? ms(a.lapsed_planned) : Date.now()) / 60e3) * 60e3, max: late || null, dur: 30, chosen: new Set() };
+    this._form = { kind, at: Math.floor((late && !open ? ms(a.lapsed_planned) : Date.now()) / 60e3) * 60e3, max: late ? Math.min(until, Date.now()) : null, late: late && !open, dur: 30, chosen: new Set() };
     const all = this._state?.attributes?.nutprep_partners ?? [];
     const pill = kind === 'pill';
     const two = pill && !this._form.max && this.count === 2;
     const icon = pill ? (two ? 'mdi:pill-multiple' : 'mdi:pill') : 'mdi:heart-plus';
-    const title = pill ? (two ? '2 comprimés' : this._form.max ? 'Prise oubliée' : 'Prise') : 'Rapport';
+    const title = pill ? (two ? '2 comprimés' : this._form.late ? 'Prise oubliée' : 'Prise') : 'Rapport';
     this._dialog.className = pill ? 'pill' : 'report';
     this._dialog.innerHTML = `<form>
       <div class="dhead"><span class="dbadge"><ha-icon icon="${icon}"></ha-icon></span>

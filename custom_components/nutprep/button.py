@@ -1,8 +1,11 @@
 """Bouton « Prise » : note la prise de maintenant (2 comprimés si la suite est à recommencer).
 
-Délai dépassé sans réponse : refusé (prise oubliée ou arrêt à trancher sur la carte ou le site)."""
+Prise en retard acceptée (1 comprimé) ; au-delà, sans réponse : refusé (prise oubliée ou arrêt à trancher sur la carte
+ou le site)."""
 
 from __future__ import annotations
+
+import time
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
@@ -21,7 +24,8 @@ class NutPrepTakeButton(NutPrepEntity, ButtonEntity):
     _attr_icon = "mdi:pill"
 
     async def async_press(self) -> None:
-        if self.state_data.get("lapsed"):
+        lapsed = self.state_data.get("lapsed")
+        if lapsed and time.time() * 1000 > (lapsed.get("until") or 0):
             raise HomeAssistantError("Délai de prise dépassé : noter la prise oubliée ou confirmer l'arrêt (carte NutPrep)")
         try:
             r = await self.coordinator.api.take()

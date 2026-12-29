@@ -56,10 +56,11 @@ class ProtectionSensor(NutPrepEntity, SensorEntity):
             "next_planned": ts(nxt.get("planned")),
             "next_to": ts(nxt.get("to")),
             "missed_at": ts(s.get("missedAt")),
-            # Délai dépassé sans arrêt : prise oubliée de noter (fenêtre passée) ou arrêt à confirmer.
+            # Délai dépassé sans arrêt : prise en retard (1 comprimé jusqu'à `lapsed_until`), oubliée de noter, ou arrêt à confirmer.
             "lapsed_from": ts(lapsed.get("from")),
             "lapsed_planned": ts(lapsed.get("planned")),
             "lapsed_to": ts(lapsed.get("to")),
+            "lapsed_until": ts(lapsed.get("until")),
             "nutprep_pending": s.get("pending", []),
             "nutprep_timeline": s.get("timeline", []),
             "nutprep_partners": [p["name"] for p in s.get("partners", [])],
